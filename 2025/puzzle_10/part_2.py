@@ -211,8 +211,10 @@ def calc_min_button_presses(matrix: Matrix, machine: Machine):
 def solution(filename):
   machines = parse_file(filename)
   total_buttons = 0
-  for i,machine in enumerate(machines):
+  for i,machine in enumerate(machines[9:]):
     matrix = build_button_matrix(machine)
+    print(matrix.matrix)
+    return
     button_presses = calc_min_button_presses(matrix, machine)
     total_buttons += button_presses
   return total_buttons
