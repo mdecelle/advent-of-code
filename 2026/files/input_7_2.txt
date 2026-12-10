@@ -1,6 +1,0 @@
-B is +1,+2 from A
-C is between A and E
-D is between B and F
-E is -3,+6 from F
-F is at 2,-4
-A is at 1,2
