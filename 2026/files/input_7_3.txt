@@ -1,0 +1,4 @@
+A is at 1,2
+C is between A and E
+D is between B and F
+C is at 0,2

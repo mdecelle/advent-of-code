@@ -1,35 +1,171 @@
 from collections import defaultdict
 from math import lcm
 import sys
+from typing import Dict, Set
 
 from common.decorator import timer
 
-class Chain:
+class Point:
+  def __init__(self, position):
+    self.x, self.y = position
+
+  def add_point(self, point):
+    return Point([self.x + point.x, self.y + point.y])
+
+  def subtract_point(self, point):
+    return self.add_point(point.reverse())
+
+  def reverse(self):
+    return Point([-self.x, -self.y])
+
+  def get_between(self, point):
+    return Point([(self.x + point.x) // 2, (self.y + point.y) // 2])
+
+  def get_extended(self, point):
+    return Point([point.x * 2 - self.x, point.y * 2 - self.y])
+
+  def __repr__(self):
+    return str((self.x, self.y))
+  
+class Graph:
+  graph_lookup: Dict[str, Graph]= {}
+
+  def merge_graphs(id1, id2, offset):
+      if Graph.graph_lookup[id1].id == Graph.graph_lookup[id2].id:
+        return
+      
+      if Graph.graph_lookup[id2].id == '0':
+        id1, id2 = id2, id1
+        offset = offset.reverse()
+  
+      graph_base = Graph.graph_lookup[id1]
+      merge_graph = Graph.graph_lookup[id2]
+  
+      offset = offset.add_point(graph_base.points[id1]).subtract_point(merge_graph.points[id2])
+      graph_base.merge(merge_graph, offset)
+      Sequence.apply_merge(merge_graph.id)
+
   def __init__(self, id):
     self.id = id
-    self.points = set()
-    self.sequences = []
+    Graph.graph_lookup[id] = self
+    self.points = {id: Point([0,0])}
+    self.sequences = set()
 
-  def add_sequence(self, seq):
-    self.sequences.append(seq)
-    self.points |= set(seq)
+  def merge(self, merge_graph, offset):
+    for point in merge_graph.points:
+      self.points[point] = merge_graph.points[point].add_point(offset)
+      Graph.graph_lookup[point] = self
 
-  def merge(self, chain):
-    for seq in chain.sequences:
-      self.add_sequence(seq)
+class Sequence:
+  seq_id = 0
+  sequence_lookup: Dict[str, Set[int]] = defaultdict(set)
+  sequences: Dict[int, Sequence] = {}
+  mid_pairs = {}
+  end_pairs = {}
+
+  def apply_merge(id: str):
+    for seq_id in list(Sequence.sequence_lookup[id]):
+      Sequence.sequences[seq_id].update_graphs()
+  
+  def __init__(self, seq):
+    self.id = Sequence.seq_id
+    Sequence.sequences[self.id] = self
+
+    Sequence.seq_id += 1
+    self.seq = seq
+    self.seq_graph = seq
+    self.mid_pairs = []
+    self.end_pair = None
+    self.deleted = False
+
+    self.update_graphs()
+
+  def update_graphs(self):
+    for id in self.seq_graph:
+      Sequence.sequence_lookup[id].discard(self.id)
+
+    self.seq_graph = tuple([Graph.graph_lookup[p].id for p in self.seq])
+    for id in self.seq_graph:
+      Sequence.sequence_lookup[id].add(self.id)
+    
+    a,b,c = self.seq_graph
+    if a > c:
+      c,a = a,c
+      self.seq = tuple(self.seq[::-1])
+      self.seq_graph = tuple(self.seq_graph[::-1])
+
+    if a == b == c:
+      return
+    
+    if a == b:
+      self.merge_mid_pair((self.seq[0],self.seq[1]), self.seq[2])
+    elif b == c:
+      self.merge_mid_pair((self.seq[2],self.seq[1]), self.seq[0])
+    elif a == c:
+      self.merge_end_pair()
+
+    self.mid_pairs = [(a,b),(c,b)]
+    self.end_pair = (a,c)
+
+    for p in self.mid_pairs:
+      if p in Sequence.mid_pairs and Sequence.mid_pairs[p] != self.id:
+        self.combine_mid_pair(p)
+      else:
+        Sequence.mid_pairs[p] = self.id
+    if self.end_pair in Sequence.end_pairs and Sequence.end_pairs[self.end_pair] != self.id:
+      self.combine_end_pair()
+    else:
+      Sequence.end_pairs[self.end_pair] = self.id
+
+  def merge_mid_pair(self, pair, c):
+    a,b = pair
+    pair_graph = Graph.graph_lookup[a]
+    point = pair_graph.points[a].get_extended(pair_graph.points[b])
+    Graph.merge_graphs(pair_graph.id, c, point)
+
+  def merge_end_pair(self):
+    a,b,c = self.seq
+    pair_graph = Graph.graph_lookup[a]
+    point = pair_graph.points[a].get_between(pair_graph.points[c])
+    Graph.merge_graphs(pair_graph.id, b, point)
+
+  def combine_mid_pair(self, pair):
+    sequence = Sequence.sequences[Sequence.mid_pairs[pair]]
+    a1,b1,c1 = self.seq
+    if self.seq_graph[0] == sequence.seq_graph[0] or self.seq_graph[2] == sequence.seq_graph[2]:
+      a2,b2,c2 = sequence.seq
+    else:
+      a2,b2,c2 = sequence.seq[::-1]
+
+    b_point = Graph.graph_lookup[b1].points[b1].subtract_point(Graph.graph_lookup[b2].points[b2])
+    if a1 == pair[0]:
+      a_point = Graph.graph_lookup[a1].points[a1].subtract_point(Graph.graph_lookup[a2].points[a2])
+      c_offset = a_point.get_extended(b_point)
+      Graph.merge_graphs(c2, c1, c_offset)
+    else:
+      c_point = Graph.graph_lookup[c1].points[c1].subtract_point(Graph.graph_lookup[c2].points[c2])
+      a_offset = c_point.get_extended(b_point)
+      Graph.merge_graphs(a2, a1, a_offset)
+
+  def combine_end_pair(self):
+    sequence = Sequence.sequences[Sequence.end_pairs[self.end_pair]]
+    a1,b1,c1 = self.seq
+    a2,b2,c2 = sequence.seq
+    a_point = Graph.graph_lookup[a1].points[a1].subtract_point(Graph.graph_lookup[a2].points[a2])
+    c_point = Graph.graph_lookup[c1].points[c1].subtract_point(Graph.graph_lookup[c2].points[c2])
+    b_offset = a_point.get_between(c_point)
+    Graph.merge_graphs(b2, b1, b_offset)
+
+  def __repr__(self):
+    return f'{self.id}: {str(self.seq)}'
 
 class Solution:
   def __init__(self, filename):
-    print('initing')
     self.filename = filename
     self.locations = {}
-    self.found_locations = []
-    self.relative_locations = defaultdict(list)
-    self.chain_id = 0
-    self.chains = set()
-    self.chain_lookup = []
-    self.point_chains = defaultdict(set)
-    self.seq = []
+    self.relative = {}
+    self.sequences = set()
+    Graph('0')
     self.parse_file()
 
   def parse_file(self):
@@ -48,75 +184,37 @@ class Solution:
     c_id = c_id_str.strip()
     coordinates = tuple(int(c) for c in c_str.strip().split(','))
     self.locations[c_id] = coordinates
-    self.found_locations.append(c_id)
+    if c_id not in Graph.graph_lookup:
+      Graph(c_id)
+    Graph.merge_graphs('0', c_id, Point(coordinates))
 
   def parse_relative(self, line):
-    c_id, suffix = line.split('is')
-    c_id = c_id.strip()
-    coordinates_str, relative_id = suffix.split('from')
-    relative_id = relative_id.strip()
+    to_id, suffix = line.split('is')
+    to_id = to_id.strip()
+    coordinates_str, from_id = suffix.split('from')
+    from_id = from_id.strip()
     coordinates = tuple(int(c) for c in coordinates_str.split(','))
-    self.relative_locations[relative_id].append((c_id, coordinates))
-    self.relative_locations[c_id].append((relative_id, (-coordinates[0], -coordinates[1])))
+    key = (from_id, to_id)
+    self.relative[key] = coordinates
+    for id in key:
+      if id not in Graph.graph_lookup:
+        Graph(id)
+    Graph.merge_graphs(from_id, to_id, Point(coordinates))
 
   def parse_between(self, line):
     b, suffix = line.split('is between')
     b = b.strip()
     a,c = sorted([r_id.strip() for r_id in suffix.split('and')])
     seq = (a,b,c)
-    sets = [self.point_chains[p] for p in seq]
-    merged = False
-    for i in range(3):
-      for j in range(i+1, 3):
-        if len((interset_set := sets[i] & sets[j])) > 0:
-          merged = True
-          base_chain = self.chains[interset_set.pop()]
-          base_chain.add_seq(seq)
-          for chain in interset_set:
-            base_chain.merge(self.chains[chain])
-            for p in list(chain.points):
-              self.point_chains[p].discard(chain.id)
-            self.chains.remove(chain.id)
-    if not merged:
-      chain = Chain(self.chain_id)
-      self.chains.add(self.chain_id)
-      self.chain_lookup.append(chain)
-      self.chain_id += 1
-      chain.add_sequence(seq)
-    self.seq.append(seq)
-      
-    
-  def find_new_locations(self, id):
-    pass
-    # position = self.locations[id]
-    # for func in self.dependencies[id]:
-    #   if (added_id := func.apply(position, self.locations)) is not None:
-    #     print('found', added_id)
-    #     self.found_locations.append(added_id)
+    self.sequences.add(seq)
+    for id in seq:
+      if id not in Graph.graph_lookup:
+        Graph(id)
+    Sequence(seq)
 
   @timer
-  def find_x(self):
-    for i in range(len(self.seq)):
-      for j in range(i+1, len(self.seq)):
-        merge_set = set(self.seq[i]) & set(self.seq[j])
-        if len(merge_set) > 1:
-          a,b,c = self.seq[i]
-          x,y,z = self.seq[j]
-          if a == x and c == z:
-            continue
-          if b == y:
-            continue
-          print(self.seq[i], self.seq[j])
-    # for chain_id in self.chains:
-    #   print(self.chain_lookup[chain_id].points)
-    # while self.found_locations:
-    #   self.find_new_locations(self.found_locations.pop())
-    # self.found_locations = list(self.locations)
-    # print('SECOND_PASS')
-    # print(self.dependencies['X'])
-    # while self.found_locations:
-    #   self.find_new_locations(self.found_locations.pop())
-    # return self.locations['X']
+  def find_shovel(self):
+    return Graph.graph_lookup['X'].points['X']
 
 if __name__ == "__main__":
-  Solution(sys.argv[1]).find_x()
+  Solution(sys.argv[1]).find_shovel()
